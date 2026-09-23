@@ -2,7 +2,7 @@
 
 A production-style CLI tool for backing up and restoring databases — built around a clean connector architecture that makes adding new database engines a matter of implementing one interface, not rewriting the tool.
 
-Supports **SQLite**, **MySQL**, and **MongoDB**, with automatic **compression**, **structured logging**, **scheduled backups**, secure credential handling, and disaster-recovery-tested restore logic across all three engines.
+Supports **SQLite**, **MySQL**, **PostgreSQL**, and **MongoDB**, with automatic **compression**, **structured logging**, **scheduled backups**, **selective table/collection restore**, **Slack notifications**, secure credential handling, and disaster-recovery-tested restore logic across all four engines.
 
 **Project page:** https://roadmap.sh/projects/database-backup-utility
 
@@ -12,10 +12,12 @@ Most backup scripts are a single function that calls `mysqldump` and hopes for t
 
 ## Features
 
-- 🔌 **Pluggable database support** — SQLite, MySQL, and MongoDB, all implemented via a shared `DBConnector` interface (`test_connection`, `backup`, `restore`). Adding a new engine means writing one new class — zero changes to existing code.
-- 🛡️ **Consistency-safe backups** — SQLite uses the native SQLite backup API instead of a raw file copy, avoiding corruption on a live database. MySQL uses `mysqldump --single-transaction` for a consistent snapshot without table locks. MongoDB uses `mongodump`/`mongorestore --drop` for a clean, exact restore.
-- 📦 **Streaming, format-aware compression** — file-based backups (SQLite, MySQL) are gzip-compressed; folder-based backups (MongoDB's BSON dump directory) are zip-compressed automatically. Chunked I/O throughout, so large databases don't get fully loaded into memory.
+- 🔌 **Pluggable database support** — SQLite, MySQL, PostgreSQL, and MongoDB, all implemented via a shared `DBConnector` interface (`test_connection`, `backup`, `restore`). Adding a new engine means writing one new class — zero changes to existing code.
+- 🛡️ **Consistency-safe backups** — SQLite uses the native SQLite backup API instead of a raw file copy, avoiding corruption on a live database. MySQL uses `mysqldump --single-transaction --set-gtid-purged=OFF` for a consistent snapshot that restores cleanly even under GTID replication. PostgreSQL uses `pg_dump`/`psql`. MongoDB uses `mongodump`/`mongorestore --drop` for a clean, exact restore.
+- 📦 **Streaming, format-aware compression** — file-based backups (SQLite, MySQL, PostgreSQL) are gzip-compressed; folder-based backups (MongoDB's BSON dump directory) are zip-compressed automatically. Chunked I/O throughout, so large databases don't get fully loaded into memory.
 - ♻️ **Verified restore** — every connector has been stress-tested with a real disaster-recovery drill: create data, back it up, deliberately destroy it, restore, confirm byte-for-byte recovery.
+- 🎯 **Selective restore** — restore specific tables (MySQL, SQLite) or collections (MongoDB) from a backup instead of the whole database, via `restore --only table1,table2`. SQLite selective restore preserves the original schema exactly (types, `PRIMARY KEY`, constraints) rather than inferring loose types.
+- 🔔 **Slack notifications** — optional `--slack-webhook` (or `SLACK_WEBHOOK_URL`) posts a success/failure message on every backup; a notification failure never fails the backup itself.
 - ⏰ **Scheduled backups** — a built-in recurring-backup command runs backups automatically on a configurable interval, no external tooling required (with cron/Task Scheduler documented as the production-grade alternative).
 - 📊 **Structured logging** — every operation logs start time, status, duration, and errors to both console and a persistent audit log (`logs/backup_activity.log`).
 - 🔒 **Secure credential handling** — database passwords are passed to underlying CLI tools via environment variables, never exposed in process listings or shell history.
@@ -31,9 +33,14 @@ db_backup_utility/
 │   ├── base.py              # Abstract DBConnector interface
 │   ├── sqlite.py             # SQLite implementation
 │   ├── mysql.py               # MySQL implementation (mysqldump/mysql via subprocess)
+│   ├── postgres.py             # PostgreSQL implementation (pg_dump/psql via subprocess)
 │   └── mongo.py                # MongoDB implementation (mongodump/mongorestore via subprocess)
 ├── backup/
 │   └── compression.py       # gzip (files) / zip (folders) compress & decompress
+├── restore/
+│   └── manager.py           # Selective (table/collection-level) restore
+├── notifications/
+│   └── slack.py              # Slack webhook notifications
 ├── storage/
 │   └── local.py              # Local disk storage abstraction
 ├── logging_utils/
@@ -51,7 +58,7 @@ db_backup_utility/
 ## Installation
 
 ```bash
-git clone https://github.com/HADIL19/database-backup-utility.git
+git clone https://github.com/atul-dhital/database-backup-utility.git
 cd database-backup-utility
 python -m venv venv
 source venv/bin/activate      # Windows: venv\Scripts\activate
@@ -60,6 +67,7 @@ pip install -r requirements.txt
 
 **External tooling required per database:**
 - MySQL: `mysql` and `mysqldump` CLI tools on your system PATH
+- PostgreSQL: `psql` and `pg_dump` CLI tools on your system PATH
 - MongoDB: `mongod` (server) running, plus `mongodump`/`mongorestore` (MongoDB Database Tools) on your system PATH
 
 ## Usage
@@ -73,18 +81,32 @@ python cli.py backup --db-type sqlite --path test.db --output ./backups
 # MySQL
 python cli.py backup --db-type mysql --host localhost --port 3306 --user root --password YOUR_PASSWORD --database testdb --output ./backups
 
+# PostgreSQL
+python cli.py backup --db-type postgres --host localhost --port 5432 --user postgres --password YOUR_PASSWORD --database testdb --output ./backups
+
 # MongoDB
 python cli.py backup --db-type mongo --host localhost --port 27017 --database testdb --output ./backups
 ```
 
-Add `--no-compress` to skip compression.
+Add `--no-compress` to skip compression. Add `--slack-webhook https://hooks.slack.com/services/...` (or set `SLACK_WEBHOOK_URL`) to get a success/failure notification.
 
 ### Restore
 
 ```bash
 python cli.py restore --db-type sqlite --path test.db --backup-file ./backups/test.db.bak.gz
 python cli.py restore --db-type mysql --host localhost --port 3306 --user root --password YOUR_PASSWORD --database testdb --backup-file ./backups/testdb.sql.gz
+python cli.py restore --db-type postgres --host localhost --port 5432 --user postgres --password YOUR_PASSWORD --database testdb --backup-file ./backups/testdb.sql.gz
 python cli.py restore --db-type mongo --host localhost --port 27017 --database testdb --backup-file ./backups/testdb.zip
+```
+
+### Selective restore
+
+Restore only specific tables or collections instead of the whole database:
+
+```bash
+python cli.py restore --db-type mysql --user root --database testdb --backup-file ./backups/testdb.sql.gz --only users,orders
+python cli.py restore --db-type mongo --database testdb --backup-file ./backups/testdb.zip --only users
+python cli.py restore --db-type sqlite --path test.db --backup-file ./backups/test.db.bak.gz --only users
 ```
 
 ### Scheduled backups
@@ -103,7 +125,7 @@ python cli.py --help
 
 ## Tested against real failure
 
-Every restore path in this project — SQLite, MySQL, and MongoDB — has been validated with an actual disaster-recovery drill: create data → back it up → deliberately destroy the live database → restore → confirm the exact original data comes back, including MongoDB's original document IDs. Not "it ran without crashing" — actual verified data recovery, three times over, for three different database engines.
+Every restore path in this project — SQLite, MySQL, PostgreSQL, and MongoDB — has been validated with an actual disaster-recovery drill against live servers: create data → back it up → deliberately destroy the live database → restore → confirm the exact original data comes back, including MongoDB's original document IDs. Not "it ran without crashing" — actual verified data recovery, four times over, for four different database engines, including selective (single-table/collection) restore.
 
 ## Running the tests
 
@@ -136,18 +158,18 @@ tests/test_sqlite_connector.py::test_connection_fails_for_missing_file PASSED
 - **Environment variables for credentials** — `--password=xxx` on a command line is visible to any process inspector; environment variables aren't.
 - **Connector interface over if/else branching** — new database engines plug in without touching existing, tested code paths. Confirmed in practice: the abstract base class caught a real bug during development when a required method was accidentally left out of a connector — Python refused to instantiate the class instead of failing silently later.
 - **Shared `run_backup()` core logic** — the `backup` command and `schedule-backup` command both call the same underlying function rather than duplicating logic, so behavior can't silently drift between manual and scheduled runs.
+- **`--set-gtid-purged=OFF` on MySQL dumps** — found during disaster-recovery testing against a real server with GTID mode on (the default in modern/cloud MySQL): the default `mysqldump` output embeds a `GTID_PURGED` statement that fails to restore on any server with its own GTID history — including the very server you just backed up from, after a table gets dropped and recreated. Turning it off makes the dump portable, which is the actual point of a backup.
+- **Selective restore reads before it writes** — the SQLite selective-restore path pulls the needed rows out of the attached backup database into memory *before* touching the live schema, rather than mixing a same-named `CREATE TABLE` with a live cross-database `SELECT` in one transaction — the latter is unreliable in SQLite and will intermittently throw `no such table` on the very table you're trying to restore.
 
 ## Roadmap
 
-- PostgreSQL connector (architecture already supports it — same interface as the other three)
-- Cloud storage backends (S3 / GCS)
-- Slack notifications on completion/failure
-- Selective (table/collection-level) restore
+- Cloud storage backends (S3 / GCS / Azure Blob)
+- Incremental/differential backups (no uniform mechanism across SQLite/MySQL/MongoDB — needs a per-engine design: binlog-based for MySQL, oplog-based for Mongo)
 - Authentication support for MongoDB (currently assumes a local, unauthenticated instance)
 
 ## Tech stack
 
-Python 3.10+ · [Click](https://click.palletsprojects.com/) · `sqlite3` · `mysqldump`/`mysql` CLI · `mongodump`/`mongorestore` CLI · `pymongo` · `schedule` · `pytest` · `gzip`/`zip`
+Python 3.10+ · [Click](https://click.palletsprojects.com/) · `sqlite3` · `mysqldump`/`mysql` CLI · `pg_dump`/`psql` CLI · `mongodump`/`mongorestore` CLI · `pymongo` · `schedule` · `pytest` · `gzip`/`zip` · stdlib `urllib` (Slack webhooks)
 
 ## License
 
