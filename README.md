@@ -6,6 +6,20 @@ Supports **SQLite**, **MySQL**, **PostgreSQL**, and **MongoDB**, with automatic 
 
 **Project page:** https://roadmap.sh/projects/database-backup-utility
 
+## Try a SQLite restore in one command
+
+From the repository root, run this with Python 3. No package installation, database server or credentials are required.
+
+```sh
+python3 demo_sqlite.py
+```
+
+```text
+PASS | SQLite integrity OK | 2 original orders | 34500 paisa
+```
+
+The [demo](demo_sqlite.py) creates two fictional orders in a temporary directory, takes a snapshot with the SQLite connector, then changes the original prices. It restores to a fresh database and verifies both the original rows and SQLite integrity before cleaning up. It never opens your existing database. This checks the connector's full restore path only.
+
 ## Table of contents
 
 - [Why this exists](#why-this-exists)
