@@ -6,6 +6,10 @@
 import gzip
 import shutil
 import os
+import stat
+import tempfile
+import zipfile
+from pathlib import PurePosixPath, PureWindowsPath
 
 def compress_file(source_path: str, remove_original: bool = True) -> str:
     """Compress a file or folder. Files use gzip (.gz), folders use zip (.zip)."""
@@ -32,17 +36,36 @@ def compress_file(source_path: str, remove_original: bool = True) -> str:
 
 
 def decompress_file(compressed_path: str, output_path: str | None = None) -> str:
-    """Decompress a .gz file or .zip folder archive. Returns the resulting path."""
+    """Restore an archive to a new path; never overwrite an existing backup."""
+    if not compressed_path.endswith((".zip", ".gz")):
+        raise ValueError("Unsupported archive format")
+    if output_path is None:
+        output_path = compressed_path[:-4] if compressed_path.endswith(".zip") else compressed_path[:-3]
+    if os.path.lexists(output_path):
+        raise FileExistsError(output_path)
+    parent = os.path.dirname(os.path.abspath(output_path))
     if compressed_path.endswith(".zip"):
-        if output_path is None:
-            output_path = compressed_path.replace(".zip", "")
-        shutil.unpack_archive(compressed_path, output_path, 'zip')
-        return output_path
-
+        with zipfile.ZipFile(compressed_path) as archive:
+            for entry in archive.infolist():
+                name = entry.filename
+                posix = PurePosixPath(name)
+                windows = PureWindowsPath(name)
+                if (not name or posix.is_absolute() or windows.drive or "\\" in name
+                        or ".." in posix.parts or stat.S_ISLNK(entry.external_attr >> 16)):
+                    raise ValueError(f"Unsafe archive member: {name!r}")
+            with tempfile.TemporaryDirectory(dir=parent) as scratch:
+                restored = os.path.join(scratch, "restored")
+                os.mkdir(restored)
+                archive.extractall(restored)
+                if os.path.lexists(output_path):
+                    raise FileExistsError(output_path)
+                os.rename(restored, output_path)
     else:
-        if output_path is None:
-            output_path = compressed_path.replace(".gz", "")
-        with gzip.open(compressed_path, 'rb') as f_in:
-            with open(output_path, 'wb') as f_out:
+        with tempfile.TemporaryDirectory(dir=parent) as scratch:
+            restored = os.path.join(scratch, "restored")
+            with gzip.open(compressed_path, "rb") as f_in, open(restored, "xb") as f_out:
                 shutil.copyfileobj(f_in, f_out)
-        return output_path
+            if os.path.lexists(output_path):
+                raise FileExistsError(output_path)
+            os.rename(restored, output_path)
+    return output_path
