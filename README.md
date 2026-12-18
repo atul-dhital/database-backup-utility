@@ -303,3 +303,5 @@ Python 3.10+ · [Click](https://click.palletsprojects.com/) · `sqlite3` · `mys
 ## License
 
 [MIT](LICENSE)
+
+**Last Updated:** 2026-12-18
