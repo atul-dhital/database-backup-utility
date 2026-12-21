@@ -1,5 +1,6 @@
 # connectors/sqlite.py
 # SQLite implementation of DBConnector.
+from collections.abc import Callable
 from contextlib import closing
 import os
 from pathlib import Path
@@ -8,8 +9,20 @@ import sqlite3
 from connectors.base import DBConnector
 
 class SQLiteConnector(DBConnector):
-    def __init__(self, path):
+    def __init__(
+        self,
+        path,
+        *,
+        configure_validation: Callable[[sqlite3.Connection], None] | None = None,
+    ):
+        """Register the original application's collations/functions on the validation connection.
+
+        The optional callable is supplied by Python callers and runs before
+        the read snapshot. Use the same definitions that built the indexes;
+        substitute definitions can make a valid snapshot appear corrupt.
+        """
         self.path = path
+        self._configure_validation = configure_validation
 
     def test_connection(self) -> bool:
         return os.path.exists(self.path)
@@ -37,6 +50,8 @@ class SQLiteConnector(DBConnector):
         # mode=ro prevents sqlite3 from silently creating a missing backup.
         uri = snapshot.absolute().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as source:
+            if self._configure_validation is not None:
+                self._configure_validation(source)
             # Keep the same read snapshot for validation and the backup API.
             source.execute("BEGIN")
             if source.execute("PRAGMA page_count").fetchone()[0] == 0:
