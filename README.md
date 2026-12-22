@@ -20,6 +20,14 @@ PASS | SQLite integrity OK | 2 original orders | 34500 paisa
 
 The [demo](demo_sqlite.py) creates two fictional orders in a temporary directory, takes a snapshot with the SQLite connector, then changes the original prices. It restores to a fresh database and verifies both the original rows and SQLite integrity before cleaning up. It never opens your existing database. This checks the connector's full restore path only.
 
+For connector-level file-safety regression tests, without installing packages or running database servers:
+
+```sh
+python -m unittest discover -s tests -p test_sqlite_file_safety.py -v
+```
+
+The SQLite connector rejects missing/non-database sources before opening a target, opens source files read-only, and rejects source/destination aliases. The restore target can still be overwritten with the contents of a valid backup; use a separate destination when verifying a snapshot. These checks do not cover compression or server-backed restore paths.
+
 ## Table of contents
 
 - [Why this exists](#why-this-exists)
@@ -303,3 +311,5 @@ Python 3.10+ · [Click](https://click.palletsprojects.com/) · `sqlite3` · `mys
 ## License
 
 [MIT](LICENSE)
+
+**Last Updated:** 2026-12-21

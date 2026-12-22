@@ -35,7 +35,7 @@ class RestoreTests(unittest.TestCase):
         self.assertFalse(fresh.exists())
 
     def test_missing_source_is_not_created(self):
-        self.assert_rejected(ValueError)
+        self.assert_rejected(FileNotFoundError)
         self.assertFalse(self.snapshot.exists())
 
     def test_zero_byte_source(self):
@@ -57,7 +57,7 @@ class RestoreTests(unittest.TestCase):
         self.assert_rejected(sqlite3.DatabaseError)
 
     def test_same_file(self):
-        with self.assertRaisesRegex(ValueError, "must differ"):
+        with self.assertRaisesRegex(ValueError, "must be different"):
             SQLiteConnector(self.live).restore(self.live)
 
     def test_valid_backup_with_uri_characters(self):
