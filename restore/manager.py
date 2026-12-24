@@ -112,7 +112,11 @@ def restore_sqlite_tables(path, backup_db_path, tables):
 
         dest_conn.execute("DETACH DATABASE backup_db")
 
+        # sqlite3 only starts an implicit transaction for DML. Begin before
+        # any DROP/CREATE so a later failure rolls back every schema and row
+        # change, including empty tables that never execute an INSERT.
         with dest_conn:
+            dest_conn.execute("BEGIN IMMEDIATE")
             for table, (schema_sql, rows) in table_data.items():
                 # Recreate the table from its original CREATE TABLE statement rather
                 # than "CREATE TABLE ... AS SELECT", which infers loose column types
