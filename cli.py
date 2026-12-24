@@ -123,10 +123,9 @@ def run_backup(db_type, path, host, port, user, password, database, output, comp
 def backup(db_type, path, host, port, user, password, database, output, compress, slack_webhook):
     """Backup a database."""
     success = run_backup(db_type, path, host, port, user, password, database, output, compress, slack_webhook)
-    if success:
-        click.echo("Backup completed successfully.")
-    else:
-        click.echo("Backup failed. Check logs for details.")
+    if not success:
+        raise click.ClickException("Backup failed. Check logs for details.")
+    click.echo("Backup completed successfully.")
 
 
 @cli.command()
@@ -152,8 +151,7 @@ def restore(db_type, path, host, port, user, password, database, backup_file, on
     try:
         if not os.path.exists(backup_file):
             logger.error(f"Restore failed | reason=backup file not found at {backup_file}")
-            click.echo(f"Error: backup file not found at {backup_file}")
-            return
+            raise click.ClickException(f"Backup file not found at {backup_file}")
 
         actual_backup_file = backup_file
         is_compressed = backup_file.endswith('.gz') or backup_file.endswith('.zip')
@@ -174,14 +172,12 @@ def restore(db_type, path, host, port, user, password, database, backup_file, on
                 restore_manager.restore_sqlite_tables(path, actual_backup_file, targets)
             else:
                 logger.warning(f"Restore skipped | reason=selective restore not supported for {db_type}")
-                click.echo(f"Selective restore is not supported for {db_type}.")
-                return
+                raise click.ClickException(f"Selective restore is not supported for {db_type}.")
         else:
             connector = get_connector(db_type, path, host, port, user, password, database)
             if connector is None:
                 logger.warning(f"Restore skipped | reason={db_type} not implemented yet")
-                click.echo(f"{db_type} not implemented yet.")
-                return
+                raise click.ClickException(f"{db_type} not implemented yet.")
 
             connector.restore(actual_backup_file)
 
@@ -196,10 +192,12 @@ def restore(db_type, path, host, port, user, password, database, backup_file, on
         suffix = f" (only: {', '.join(targets)})" if targets else ""
         click.echo(f"Restored from {backup_file}{suffix}")
 
+    except click.ClickException:
+        raise
     except Exception as e:
         duration = round(time.time() - start_time, 2)
         logger.error(f"Restore failed | error={str(e)} | duration={duration}s")
-        click.echo(f"Restore failed: {e}")
+        raise click.ClickException(f"Restore failed: {e}") from e
 
 
 @cli.command(name='schedule-backup')
