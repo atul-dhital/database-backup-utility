@@ -2,7 +2,7 @@
 
 A production-style CLI tool for backing up and restoring databases — built around a clean connector architecture that makes adding new database engines a matter of implementing one interface, not rewriting the tool.
 
-Supports **SQLite**, **MySQL**, **PostgreSQL**, and **MongoDB**, with automatic **compression**, **structured logging**, **scheduled backups**, **selective table/collection restore**, **Slack notifications**, secure credential handling, and disaster-recovery-tested restore logic across all four engines.
+Supports **SQLite**, **MySQL**, **PostgreSQL**, and **MongoDB**, with automatic **compression**, **structured logging**, **scheduled backups**, **selective table/collection restore**, **Slack notifications**, and backup and restore support across all four engines.
 
 **Project page:** https://roadmap.sh/projects/database-backup-utility
 
@@ -54,13 +54,13 @@ Most backup scripts are a single function that calls `mysqldump` and hopes for t
 - **Pluggable database support** — SQLite, MySQL, PostgreSQL, and MongoDB, all implemented via a shared `DBConnector` interface (`test_connection`, `backup`, `restore`). Adding a new engine means writing one new class — zero changes to existing code.
 - **Consistency-safe backups** — SQLite uses the native SQLite backup API instead of a raw file copy, avoiding corruption on a live database. MySQL uses `mysqldump --single-transaction --set-gtid-purged=OFF` for a consistent snapshot that restores cleanly even under GTID replication. PostgreSQL uses `pg_dump`/`psql`. MongoDB uses `mongodump`/`mongorestore --drop` for a clean, exact restore.
 - **Streaming, format-aware compression** — file-based backups (SQLite, MySQL, PostgreSQL) are gzip-compressed; folder-based backups (MongoDB's BSON dump directory) are zip-compressed automatically. Chunked I/O throughout, so large databases don't get fully loaded into memory.
-- **Verified restore** — every connector has been stress-tested with a real disaster-recovery drill: create data, back it up, deliberately destroy it, restore, confirm byte-for-byte recovery.
+- **Verified restore** — every connector has been stress-tested with a real disaster-recovery drill: create data, back it up, deliberately destroy it, restore, compare the restored records with the original fixture.
 - **Selective restore** — restore specific tables (MySQL, SQLite) or collections (MongoDB) from a backup instead of the whole database, via `restore --only table1,table2`. SQLite selective restore preserves the original schema exactly (types, `PRIMARY KEY`, constraints) rather than inferring loose types.
 - **Slack notifications** — optional `--slack-webhook` (or `SLACK_WEBHOOK_URL`) posts a success/failure message on every backup; a notification failure never fails the backup itself.
 - **Scheduled backups** — a built-in recurring-backup command runs backups automatically on a configurable interval, no external tooling required (with cron/Task Scheduler documented as the production-grade alternative).
 - **Structured logging** — every operation logs start time, status, duration, and errors to both console and a persistent audit log (`logs/backup_activity.log`).
-- **Secure credential handling** — database passwords are passed to underlying CLI tools via environment variables, never exposed in process listings or shell history.
-- **Fails loudly, not silently** — connection issues, missing files, and unexpected runtime errors are caught, logged, and surfaced with clear messages instead of raw stack traces.
+- **Credential handling** — the MySQL and PostgreSQL connectors pass passwords to their child tools through environment variables. Passing a literal password to this utility with `--password` can still expose it in process listings and shell history.
+- **Fails loudly, not silently** — one-shot `backup` and `restore` report operational errors and exit nonzero, so scripts can detect failures.
 - **Automated test coverage** — a pytest suite covering backup/restore round-trips, disaster recovery, connection handling, and compression, for all four database engines and both file-based and folder-based backups.
 
 ## Architecture
@@ -290,7 +290,7 @@ MYSQL_TEST_PORT=3307 POSTGRES_TEST_PORT=5433 pytest -v
 - **`mysqldump`/`pg_dump`/`mongodump` over custom exporters** — these are the tools DBAs rely on in production; reimplementing dump logic reinvents a problem that's already solved correctly.
 - **SQLite's backup API over `shutil.copy`** — a raw file copy risks grabbing a file mid-write; the backup API guarantees a consistent snapshot even during concurrent writes.
 - **Format-aware compression** — MongoDB's `mongodump` produces a directory of BSON files, not a single file, unlike SQLite/MySQL/PostgreSQL. Rather than special-casing this in the CLI, `compress_file()`/`decompress_file()` auto-detect files vs. folders and branch to gzip or zip accordingly — callers never need to know the difference.
-- **Environment variables for credentials** — `--password=xxx` on a command line is visible to any process inspector; environment variables aren't.
+- **Child-process environment** — using an environment variable for the child tool avoids placing the password in that child’s arguments. It does not hide a password passed in this utility’s own arguments, and access to process environments depends on OS permissions.
 - **Connector interface over if/else branching** — new database engines plug in without touching existing, tested code paths. Confirmed in practice: the abstract base class caught a real bug during development when a required method was accidentally left out of a connector — Python refused to instantiate the class instead of failing silently later.
 - **Shared `run_backup()` core logic** — the `backup` command and `schedule-backup` command both call the same underlying function rather than duplicating logic, so behavior can't silently drift between manual and scheduled runs.
 - **`--set-gtid-purged=OFF` on MySQL dumps** — found during disaster-recovery testing against a real server with GTID mode on (the default in modern/cloud MySQL): the default `mysqldump` output embeds a `GTID_PURGED` statement that fails to restore on any server with its own GTID history — including the very server you just backed up from, after a table gets dropped and recreated. Turning it off makes the dump portable, which is the actual point of a backup.
