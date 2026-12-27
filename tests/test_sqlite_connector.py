@@ -64,3 +64,44 @@ def test_connection_fails_for_missing_file(tmp_path):
     connector = SQLiteConnector(str(fake_path))
 
     assert connector.test_connection() is False
+
+
+def test_restore_validates_index_using_application_collation(tmp_path):
+    def configure(connection):
+        # Reverse the usual order, so a generic substitute cannot validate it.
+        connection.create_collation("APP_SORT", lambda a, b: (b > a) - (b < a))
+
+    original = tmp_path / "original.db"
+    with sqlite3.connect(original) as connection:
+        configure(connection)
+        connection.executescript("""
+            CREATE TABLE users (name TEXT);
+            CREATE INDEX app_order ON users (name COLLATE APP_SORT);
+            INSERT INTO users VALUES ('Ada'), ('Grace');
+        """)
+    connection.close()
+
+    backup = tmp_path / "backup.db"
+    SQLiteConnector(original).backup(str(backup))
+    destination = tmp_path / "restored.db"
+    with sqlite3.connect(destination) as connection:
+        connection.executescript("CREATE TABLE marker (value TEXT); INSERT INTO marker VALUES ('unchanged');")
+    connection.close()
+    previous = destination.read_bytes()
+    try:
+        SQLiteConnector(destination).restore(str(backup))
+    except sqlite3.OperationalError as exc:
+        assert "no such collation sequence" in str(exc)
+    else:
+        raise AssertionError("Restore must fail closed without the required collation")
+    assert destination.read_bytes() == previous
+
+    SQLiteConnector(destination, configure_validation=configure).restore(str(backup))
+
+    with sqlite3.connect(destination) as connection:
+        configure(connection)
+        assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert connection.execute(
+            "SELECT name FROM users ORDER BY name COLLATE APP_SORT"
+        ).fetchall() == [("Grace",), ("Ada",)]
+    connection.close()
